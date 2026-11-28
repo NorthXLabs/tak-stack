@@ -1,0 +1,42 @@
+name: samba-ad
+
+# An Active Directory domain controller from Samba, beside our TAK Server.
+# setup.sh creates config/secrets.env first.
+
+services:
+  samba-ad:
+    build: .
+    image: tak-stack/samba-ad:local
+    hostname: dc1
+    env_file:
+      - config/domain.env
+      # Optional personal overrides, which git ignores. Settings here win.
+      - path: config/local.env
+        required: false
+      - config/secrets.env
+    entrypoint: ["/bin/bash", "/init/start-samba.sh"]
+    # Samba stores Windows file permissions in extended attributes, which
+    # needs this capability inside a container.
+    cap_add:
+      - SYS_ADMIN
+    volumes:
+      - ./init:/init:ro
+      - samba-data:/var/lib/samba
+      - samba-config:/etc/samba
+    # No published ports: TAK Server and Keycloak reach it as "samba-ad" on
+    # TAK Server's Docker network, over LDAPS on port 636.
+    networks:
+      takserver:
+        aliases:
+          - samba-ad
+          # The name on the certificate Samba makes for itself.
+          - dc1.takstack.lab
+
+volumes:
+  samba-data:
+  samba-config:
+
+networks:
+  takserver:
+    name: takserver_default
+    external: true

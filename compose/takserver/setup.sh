@@ -63,7 +63,8 @@ fi
 # 2. User passwords: one per user in USERS, added when a new user appears.
 # TAK Server requires at least 15 characters, with upper and lower case letters,
 # a number and a symbol.
-users=$(grep -E '^USERS=' "$config/takserver.env" | cut -d= -f2-)
+# local.env, if you have one, overrides takserver.env.
+users=$(grep -h -E '^USERS=' "$config/takserver.env" "$config/local.env" 2>/dev/null | tail -1 | cut -d= -f2-)
 for user in $users; do
   key="USER_PASS_$(echo "$user" | tr '[:lower:]-' '[:upper:]_')"
   if ! grep -q "^$key=" "$secrets"; then

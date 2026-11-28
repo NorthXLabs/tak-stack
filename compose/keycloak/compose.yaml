@@ -1,0 +1,47 @@
+name: keycloak
+
+# Keycloak, an OpenID Connect identity provider, beside our TAK Server.
+# setup.sh creates config/secrets.env and .env first.
+
+services:
+  keycloak:
+    # Keycloak 26.8.2, pinned to the image built on 2026-11-12. The tag is
+    # rebuilt weekly, so pin the digest to get the same image every time.
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0
+    # Development mode: plain HTTP and a built-in database. Fine for a lab on
+    # one computer, not for production. --import-realm creates the "tak" realm
+    # from realm/ on first start, and skips it once the realm exists.
+    command: ["start-dev", "--import-realm"]
+    env_file:
+      - config/secrets.env
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      # The address in links that browsers follow. TAK Server reaches Keycloak
+      # by its Docker name instead, so back-channel links use whichever address
+      # the request came in on.
+      KC_HOSTNAME: http://${KEYCLOAK_ADDRESS:?Run ./setup.sh first}:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      # Used in realm/tak-realm.json.
+      TAK_REDIRECT_URI: https://${KEYCLOAK_ADDRESS}:8446/login/redirect
+    ports:
+      - "8080:8080"
+    volumes:
+      # Keycloak's database and settings. The realm file is mounted inside it.
+      - keycloak-data:/opt/keycloak/data
+      - ./realm:/opt/keycloak/data/import:ro
+      # CA certificates Keycloak trusts, such as a directory's for LDAPS.
+      - ./truststores:/opt/keycloak/conf/truststores:ro
+    # Join TAK Server's network, so TAK Server reaches us as "keycloak".
+    networks:
+      default:
+      takserver:
+        aliases:
+          - keycloak
+
+volumes:
+  keycloak-data:
+
+networks:
+  takserver:
+    name: takserver_default
+    external: true

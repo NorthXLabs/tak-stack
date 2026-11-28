@@ -1,4 +1,5 @@
 config/secrets.env
+config/local.env
 .env
 datapackages/
 release/*
@@ -6,3 +7,4 @@ release/*
 config-*/
 /*.pem
 config/federation/*.pem
+config/ldap/*.pem

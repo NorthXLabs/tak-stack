@@ -1,0 +1,35 @@
+name: openldap
+
+# OpenLDAP, a directory of users and groups, beside our TAK Server.
+# setup.sh creates config/secrets.env first.
+
+services:
+  openldap:
+    build: .
+    image: tak-stack/openldap:local
+    env_file:
+      - config/directory.env
+      # Optional personal overrides, which git ignores. Settings here win.
+      - path: config/local.env
+        required: false
+      - config/secrets.env
+    entrypoint: ["/bin/bash", "/init/start-slapd.sh"]
+    volumes:
+      - ./init:/init:ro
+      - ldap-config:/etc/ldap/slapd.d
+      - ldap-data:/var/lib/ldap
+    # No published port: TAK Server and Keycloak reach it as "openldap" on
+    # TAK Server's Docker network, over plain LDAP on port 389.
+    networks:
+      takserver:
+        aliases:
+          - openldap
+
+volumes:
+  ldap-config:
+  ldap-data:
+
+networks:
+  takserver:
+    name: takserver_default
+    external: true

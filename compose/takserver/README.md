@@ -35,6 +35,7 @@ docker compose -f compose.yaml -f compose.dockerhub.yaml up -d
 |---|---|---|
 | `config/takserver.env` | Certificate authority details, users and database settings | Yes |
 | `config/secrets.env` | Passwords, created by `setup.sh` | No |
+| `config/local.env` | Optional. Your own settings, which override `takserver.env`. Git ignores it | No |
 | `.env` | The TAK Server version, written by `setup.sh` from your release | No |
 | `init/` | Start-up scripts mounted into the containers | Yes |
 
@@ -104,6 +105,52 @@ The groups apply when a partner first connects, and are saved with it in `CoreCo
 To federate through [Federation Hub](../fedhub) instead, put the hub's CA in `config/federation/` and set `FEDERATE_WITH` to the hub's `address:9102`.
 
 To try it on one computer, `./setup.sh --instance b` creates a second, separate server in `config-b/`, with its own CA, no users, certificates or groups of its own yet, and host ports 18089, 18443, 18446 and 19001. Start it with `docker compose --env-file config-b/compose.env up -d`, and point the first one at it with `FEDERATE_WITH=host.docker.internal:19001`.
+
+## Users from a directory
+
+TAK Server can check password sign-ins, including ATAK enrollment, against a directory, and take each user's groups from it: [OpenLDAP](../openldap) or Active Directory ([Samba](../samba-ad) for testing). Set `LDAP_URL` and the settings that go with it in `config/takserver.env`, run `setup.sh` in the directory's folder for the service account password, and run `docker compose up -d`.
+
+| Setting | OpenLDAP (`DS`) | Active Directory (`AD`) |
+|---|---|---|
+| `LDAP_URL` | `ldap://openldap/` | `ldaps://dc1.takstack.lab/DC=takstack,DC=lab` |
+| `LDAP_USERSTRING` | `uid={username},ou=People,dc=takstack,dc=lab` | `TAKSTACK\{username}` |
+| `LDAP_STYLE` | `DS` | `AD` |
+| `LDAP_SERVICE_ACCOUNT` | `cn=takserver,ou=Services,dc=takstack,dc=lab` | `CN=takserver,CN=Users,DC=takstack,DC=lab` |
+| `LDAP_GROUP_BASE` | `ou=Groups` | `OU=TAK` |
+| `LDAP_GROUP_CLASS` | `groupOfNames` | `group` |
+
+Optional: `LDAP_UPDATE_INTERVAL`, how often connected users' groups are looked up again, in seconds (default 60), and `LDAP_ADMIN_GROUP`, a directory group whose members get the admin role. For `ldaps://`, put the directory's CA certificate in `config/ldap/`.
+
+What we found testing with TAK Server 5.8:
+
+- Password sign-ins only check the directory. Users who are only in `USERS` can no longer sign in with a password, though their certificates keep working.
+- A group change in the directory reached a connected ATAK device within about 90 seconds.
+- Locking or disabling an account stops sign-ins, but an enrolled device stays connected with its groups. Revoke its certificate.
+- Removing a user from every group didn't change a connected device's groups: it kept its last ones.
+
+## Signing in with an identity provider
+
+TAK Server can take browser sign-ins, usernames and groups from an OpenID Connect provider, such as [Keycloak](../keycloak). Users from `USERS` keep working alongside.
+
+1. Set `OAUTH_PROVIDER` in `config/takserver.env` to the provider's realm address as TAK Server reaches it. For Keycloak beside this server: `http://keycloak:8080/realms/tak`.
+2. Put the client secret in `config/secrets.env` as `OAUTH_CLIENT_SECRET`. `setup.sh` in `../keycloak` does this for you.
+3. Run `docker compose up -d`.
+
+WebTAK's sign-in page on port 8446 then has a link to the provider. TAK Server reads the username from the `preferred_username` claim and the groups from the `groups` claim.
+
+| Setting | What it does |
+|---|---|
+| `OAUTH_NAME` | The name on the sign-in link. Default `Keycloak` |
+| `OAUTH_CLIENT_ID` | TAK Server's client ID in the provider. Default `takserver` |
+| `OAUTH_ADMIN_GROUP` | Members of this provider group get the admin role, with no client certificate |
+| `OAUTH_CERT_GROUPS` | `true`: certificates enrolled with a provider token take their groups from it |
+
+What we found testing with TAK Server 5.8 and Keycloak 26.8:
+
+- TAK Server accepts any token signed by the realm, whichever client it was issued to. Keep a realm for TAK users only.
+- Group changes reach a signed-in user when their token is renewed. Disabling a user stops new sign-ins, but didn't end an open session.
+- ATAK enrolls with a password, which TAK Server checks against its own users, so ATAK users stay in `USERS`.
+- With `OAUTH_CERT_GROUPS=true`, the token stored at enrollment is used even after it expires. Changing or disabling the user in the provider doesn't reach the certificate: revoke it.
 
 ## Rotating the certificate authorities
 

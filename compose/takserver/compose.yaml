@@ -8,6 +8,9 @@ name: takserver
 x-config: &config
   env_file:
     - ${TAK_CONFIG:-config}/takserver.env
+    # Optional personal overrides, which git ignores. Settings here win.
+    - path: ${TAK_CONFIG:-config}/local.env
+      required: false
     - ${TAK_CONFIG:-config}/secrets.env
 
 services:
@@ -62,6 +65,7 @@ services:
     volumes:
       - ./init:/init:ro
       - ./${TAK_CONFIG:-config}/federation:/federation:ro
+      - ./${TAK_CONFIG:-config}/ldap:/ldap:ro
       - tak-certs:/opt/tak/certs/files
       - tak-logs:/opt/tak/logs
     ports:
