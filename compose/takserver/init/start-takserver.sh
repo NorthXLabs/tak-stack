@@ -88,6 +88,65 @@ $cas    </federation>"
   echo "Federation on: port 9001, connecting to ${FEDERATE_WITH:-nobody (waiting for others)}, sharing ${FEDERATION_SHARE:-__ANON__}, receiving into ${FEDERATION_RECEIVE:-__ANON__}"
 fi
 
+# A directory (LDAP or Active Directory) as the main source of users. Password
+# sign-ins, including ATAK enrollment, are checked against it, and each user's
+# groups come from their memberOf. Certificates keep working, and connected
+# users' groups are looked up again every LDAP_UPDATE_INTERVAL seconds.
+if [[ -n "${LDAP_URL:-}" ]]; then
+  : "${LDAP_USERSTRING:?LDAP_URL is set without LDAP_USERSTRING}" "${LDAP_SERVICE_ACCOUNT:?LDAP_URL is set without LDAP_SERVICE_ACCOUNT}"
+  : "${LDAP_SERVICE_PASSWORD:?LDAP_URL is set without LDAP_SERVICE_PASSWORD. Run setup.sh in your directory folder.}"
+  # LDAPS: trust the directory's CA, from config/ldap/.
+  ldaps=""
+  if [[ "$LDAP_URL" == ldaps://* ]]; then
+    rm -f "$FILES/ldap-truststore.jks"
+    for f in /ldap/*.pem; do
+      [[ -f "$f" ]] && keytool -importcert -noprompt -alias "$(basename "$f" .pem)" -file "$f" \
+        -keystore "$FILES/ldap-truststore.jks" -storepass "$CA_PASS" >/dev/null
+    done
+    [[ -f "$FILES/ldap-truststore.jks" ]] || { echo "LDAP_URL uses LDAPS, but config/ldap/ has no CA certificate. Run share-ca.sh in your directory folder."; exit 1; }
+    ldaps=" ldapsTruststore=\"JKS\" ldapsTruststoreFile=\"$FILES/ldap-truststore.jks\" ldapsTruststorePass=\"${CA_PASS}\""
+  fi
+  ldap="        <ldap url=\"${LDAP_URL}\" userstring=\"${LDAP_USERSTRING}\" style=\"${LDAP_STYLE:-DS}\"
+            updateinterval=\"${LDAP_UPDATE_INTERVAL:-60}\" ldapSecurityType=\"simple\"
+            serviceAccountDN=\"${LDAP_SERVICE_ACCOUNT}\" serviceAccountCredential=\"${LDAP_SERVICE_PASSWORD}\"
+            groupObjectClass=\"${LDAP_GROUP_CLASS:-groupOfNames}\" groupBaseRDN=\"${LDAP_GROUP_BASE:-ou=Groups}\"${LDAP_ADMIN_GROUP:+ adminGroup=\"${LDAP_ADMIN_GROUP}\"}$ldaps/>"
+  # Through the environment, not awk -v, which would eat the backslash in DOMAIN\{username}.
+  BLOCK="$ldap" awk '/^        <File location=/ && !done { print ENVIRON["BLOCK"]; done=1 } { print }' CoreConfig.xml > CoreConfig.tmp
+  mv CoreConfig.tmp CoreConfig.xml
+  sed -i 's|<auth x509checkRevocation="true"|<auth default="ldap" x509checkRevocation="true"|' CoreConfig.xml
+  echo "Directory: ${LDAP_STYLE:-DS} at ${LDAP_URL}, users as ${LDAP_USERSTRING}"
+fi
+
+# Sign-in with an identity provider, over OpenID Connect. TAK Server reads the
+# provider's endpoints and signing keys from its discovery document, sends
+# browsers there to sign in, and takes each user's groups from the token.
+# Users from USERS keep working alongside.
+if [[ -n "${OAUTH_PROVIDER:-}" ]]; then
+  : "${OAUTH_CLIENT_SECRET:?OAUTH_PROVIDER is set without OAUTH_CLIENT_SECRET. Run setup.sh in compose/keycloak.}"
+  # Browsers come back to port 8446 at the first of SERVER_ADDRESSES.
+  address=$(echo "${SERVER_ADDRESSES:-localhost}" | awk '{print $1}')
+  admin=""
+  if [[ -n "${OAUTH_ADMIN_GROUP:-}" ]]; then
+    admin=" adminTokenClaimName=\"groups\" adminTokenClaimValue=\"${OAUTH_ADMIN_GROUP}\""
+  fi
+  # usernameClaim: without it, TAK Server uses the email address as the username.
+  # useTakServerLoginPage: keep TAK Server's own sign-in page, with a link to the
+  # provider, so users from USERS can still sign in with a password.
+  oauth="        <oauth groupsClaim=\"groups\" usernameClaim=\"preferred_username\" useTakServerLoginPage=\"true\"$admin>
+            <openIdDiscoveryConfiguration name=\"${OAUTH_NAME:-Keycloak}\" clientId=\"${OAUTH_CLIENT_ID:-takserver}\"
+                secret=\"${OAUTH_CLIENT_SECRET}\" redirectUri=\"https://$address:8446/login/redirect\"
+                configurationUri=\"${OAUTH_PROVIDER%/}/.well-known/openid-configuration\"/>
+        </oauth>"
+  awk -v block="$oauth" '{ print } /^        <File location=/ && !done { print block; done=1 }' CoreConfig.xml > CoreConfig.tmp
+  mv CoreConfig.tmp CoreConfig.xml
+  # Certificates enrolled with a provider token, rather than a password, take
+  # their groups from that token when they connect.
+  if [[ "${OAUTH_CERT_GROUPS:-false}" == true ]]; then
+    sed -i 's|<auth x509checkRevocation="true">|<auth x509checkRevocation="true" x509tokenAuth="true">|' CoreConfig.xml
+  fi
+  echo "Identity provider: ${OAUTH_NAME:-Keycloak} at ${OAUTH_PROVIDER}, client ${OAUTH_CLIENT_ID:-takserver}${OAUTH_ADMIN_GROUP:+, admins in ${OAUTH_ADMIN_GROUP}}"
+fi
+
 # The console's Revoke button runs upstream's revokeCert.sh, which needs the
 # CA password.
 export CAPASS="$CA_PASS"
