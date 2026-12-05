@@ -18,8 +18,12 @@ services:
       - ./init:/init:ro
       - ldap-config:/etc/ldap/slapd.d
       - ldap-data:/var/lib/ldap
-    # No published port: TAK Server and Keycloak reach it as "openldap" on
-    # TAK Server's Docker network, over plain LDAP on port 389.
+    # TAK Server and Keycloak reach it as "openldap" on TAK Server's Docker
+    # network, over plain LDAP on port 389. The port is also published on this
+    # computer only (127.0.0.1), for a Kubernetes cluster running here, such as
+    # kubernetes/takserver-cluster. Other computers can't reach it.
+    ports:
+      - "127.0.0.1:389:389"
     networks:
       takserver:
         aliases:

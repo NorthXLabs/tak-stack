@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ignite server nodes for the TAK Server cluster on Kubernetes. The same as
+     compose/takserver-cluster/ignite/ignite-config.xml, except for how servers
+     find each other: they ask the Kubernetes API for the addresses behind the
+     takserver-ignite Service, each time they look. TAK Server's own Kubernetes
+     mode does the same, with the same Service name. -->
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd">
+  <bean class="org.apache.ignite.configuration.IgniteConfiguration">
+    <property name="peerClassLoadingEnabled" value="false"/>
+    <property name="dataStorageConfiguration">
+      <bean class="org.apache.ignite.configuration.DataStorageConfiguration">
+        <property name="defaultDataRegionConfiguration">
+          <!-- Holds every client's subscription and latest position. Without
+               eviction, a full region stops Ignite. -->
+          <bean class="org.apache.ignite.configuration.DataRegionConfiguration">
+            <property name="maxSize" value="#{512L * 1024 * 1024}"/>
+            <property name="pageEvictionMode" value="RANDOM_2_LRU"/>
+          </bean>
+        </property>
+      </bean>
+    </property>
+    <!-- TAK Server 5.8 nodes use the Calcite SQL engine; the servers must too. -->
+    <property name="sqlConfiguration">
+      <bean class="org.apache.ignite.configuration.SqlConfiguration">
+        <property name="queryEnginesConfiguration">
+          <list>
+            <bean class="org.apache.ignite.calcite.CalciteQueryEngineConfiguration">
+              <property name="default" value="true"/>
+            </bean>
+          </list>
+        </property>
+      </bean>
+    </property>
+    <property name="discoverySpi">
+      <bean class="org.apache.ignite.spi.discovery.tcp.TcpDiscoverySpi">
+        <property name="localPort" value="47500"/>
+        <property name="ipFinder">
+          <bean class="org.apache.ignite.spi.discovery.tcp.ipfinder.kubernetes.TcpDiscoveryKubernetesIpFinder">
+            <constructor-arg>
+              <bean class="org.apache.ignite.kubernetes.configuration.KubernetesConnectionConfiguration">
+                <property name="namespace" value="tak"/>
+                <property name="serviceName" value="takserver-ignite"/>
+                <!-- Servers starting together find each other before either is ready. -->
+                <property name="includeNotReadyAddresses" value="true"/>
+              </bean>
+            </constructor-arg>
+          </bean>
+        </property>
+      </bean>
+    </property>
+  </bean>
+</beans>

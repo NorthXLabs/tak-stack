@@ -1,0 +1,6 @@
+# Everything for this TAK Server lives in its own namespace, so it can be
+# listed, limited and removed as one.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tak

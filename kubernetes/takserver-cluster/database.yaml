@@ -1,0 +1,69 @@
+# PostgreSQL, from the TAK Server release's database image. A StatefulSet
+# rather than a Deployment: it never starts a replacement pod until the old one
+# has stopped, so two databases never share the data. The data lives on a
+# PersistentVolumeClaim, which outlives the pod.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: tak-database
+  namespace: tak
+spec:
+  replicas: 1
+  serviceName: tak-database
+  selector:
+    matchLabels: { app: tak-database }
+  template:
+    metadata:
+      labels: { app: tak-database }
+    spec:
+      # A new volume belongs to root, and PostgreSQL only starts from a folder
+      # its own user owns. Hand it over before the database starts.
+      initContainers:
+        - name: own-data
+          image: tak-stack/takserver-db:5.8-RELEASE-92
+          imagePullPolicy: Never
+          command: ["sh", "-c", "chown postgres: /var/lib/postgresql/data && chmod 700 /var/lib/postgresql/data"]
+          securityContext: { runAsUser: 0 }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+      containers:
+        - name: postgres
+          image: tak-stack/takserver-db:5.8-RELEASE-92
+          imagePullPolicy: Never
+          command: ["/bin/bash", "/init/start-database.sh"]
+          envFrom:
+            - secretRef: { name: takserver-passwords }
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: scripts, mountPath: /init }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "postgres"] }
+            periodSeconds: 10
+          resources:
+            requests: { memory: 512Mi, cpu: 100m }
+            limits: { memory: 512Mi }
+      volumes:
+        - name: scripts
+          configMap: { name: takserver-scripts }
+  # One PersistentVolumeClaim per pod, named data-tak-database-0.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 5Gi
+---
+# CoreConfig.xml connects to tak-database:5432.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tak-database
+  namespace: tak
+spec:
+  selector: { app: tak-database }
+  ports:
+    - port: 5432

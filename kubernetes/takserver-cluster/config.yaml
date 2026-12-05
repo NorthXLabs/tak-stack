@@ -1,0 +1,38 @@
+# TAK Server's config node: shares CoreConfig.xml with the other nodes. One copy.
+# Every TAK Server node is the standard image, started in one role by
+# start-node.sh from compose/takserver-cluster.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: config
+  namespace: tak
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: config }
+  template:
+    metadata:
+      labels: { app: config }
+    spec:
+      serviceAccountName: takserver
+      containers:
+        - name: takserver
+          image: tak-stack/takserver:5.8-RELEASE-92
+          imagePullPolicy: Never
+          command: ["/bin/bash", "/init/start-node.sh", "config"]
+          envFrom:
+            - configMapRef: { name: takserver-settings }
+            - secretRef: { name: takserver-passwords }
+          env:
+            - { name: MAX_HEAP_PERCENT, value: "70" }
+          volumeMounts:
+            - { name: scripts, mountPath: /init }
+            - { name: certs, mountPath: /opt/tak/certs/files }
+          resources:
+            requests: { memory: 768Mi, cpu: 200m }
+            limits: { memory: 768Mi }
+      volumes:
+        - name: scripts
+          configMap: { name: takserver-scripts }
+        - name: certs
+          secret: { secretName: takserver-certs }

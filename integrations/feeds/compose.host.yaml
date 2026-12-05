@@ -1,0 +1,14 @@
+# Sends the feeds to a TAK Server that publishes port 8089 on this computer,
+# rather than one on TAK Server's Docker network. For example, the Kubernetes
+# cluster in kubernetes/takserver-cluster:
+#   docker compose -f compose.yaml -f compose.host.yaml up -d
+# The name stays "takserver", which the server's certificate is issued for.
+
+x-host: &host
+  extra_hosts:
+    - "takserver:host-gateway"
+
+services:
+  adsb: *host
+  ais: *host
+  tracker: *host

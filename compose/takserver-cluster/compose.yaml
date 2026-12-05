@@ -1,0 +1,165 @@
+name: takserver-cluster
+
+# The TAK Server from compose/takserver, run in cluster mode without
+# Kubernetes. Same settings, certificates and database; stop the single server
+# first. See README.md.
+
+x-settings: &settings
+  env_file:
+    - ../takserver/config/takserver.env
+    - path: ../takserver/config/local.env
+      required: false
+    - ../takserver/config/secrets.env
+
+# One TAK Server node: the standard image, started in one cluster role.
+x-node: &node
+  <<: *settings
+  image: tak-stack/takserver:${TAK_VERSION:?Run ./setup.sh first}
+  entrypoint: ["/bin/bash", "/cluster/start-node.sh"]
+  environment:
+    MAX_HEAP_PERCENT: "70"   # of mem_limit; leaves room for Ignite's off-heap memory
+  volumes:
+    - ../takserver/init:/init:ro
+    - ./init/start-node.sh:/cluster/start-node.sh:ro
+    - ../takserver/config/ldap:/ldap:ro
+    - ../takserver/config/federation:/federation:ro
+    - tak-certs:/opt/tak/certs/files
+  mem_limit: 1g
+  restart: unless-stopped
+
+x-ignite: &ignite
+  image: tak-stack/takserver-ignite:${TAK_VERSION:?Run ./setup.sh first}
+  build:
+    context: ./ignite
+    args:
+      TAK_VERSION: ${TAK_VERSION}
+  environment:
+    JVM_OPTS: "-Xms256m -Xmx384m -Djava.net.preferIPv4Stack=true"
+  networks:
+    default:
+      aliases: [ignite]   # every Ignite server answers to this name
+  mem_limit: 1280m   # 384 MB heap, 512 MB data region, Ignite's system regions and JVM overhead
+  restart: unless-stopped
+
+services:
+  tak-database:
+    <<: *settings
+    image: tak-stack/takserver-db:${TAK_VERSION:?Run ./setup.sh first}
+    entrypoint: ["/bin/bash", "/init/start-database.sh"]
+    volumes:
+      - ../takserver/init:/init:ro
+      - tak-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # Shared state: subscriptions, groups, configuration. Two servers, so the
+  # cluster keeps working if one stops.
+  ignite-1: *ignite
+  ignite-2: *ignite
+
+  # Passes each message to the other messaging nodes.
+  nats:
+    image: nats:2.15.2@sha256:b6c40dcfe5ae9174dcafa9c43f800afb93b8b0ffcde02ac00efc6b66031d9a50
+    mem_limit: 128m
+    restart: unless-stopped
+
+  # Shares CoreConfig.xml with the other nodes.
+  config:
+    <<: *node
+    command: ["config"]
+    mem_limit: 768m
+    healthcheck: { disable: true }
+    depends_on:
+      tak-database: { condition: service_healthy }
+      ignite-1: { condition: service_healthy }
+      ignite-2: { condition: service_healthy }
+      nats: { condition: service_started }
+
+  # Holds client connections on 8089 and routes their messages.
+  messaging-1:
+    <<: *node
+    command: ["messaging"]
+    environment: &messaging-env
+      MAX_HEAP_PERCENT: "60"   # the rest is for each connection's TLS buffers
+    mem_limit: &messaging-mem 1536m   # about 500 clients per node in testing
+    depends_on: [config]
+    healthcheck: &tcp8089
+      test: ["CMD", "bash", "-c", "</dev/tcp/localhost/8089"]
+      start_period: 120s
+      interval: 10s
+
+  messaging-2:
+    <<: *node
+    command: ["messaging"]
+    environment: *messaging-env
+    mem_limit: *messaging-mem
+    depends_on: [config]
+    healthcheck: *tcp8089
+
+  # Web admin, the API and enrollment (8443, 8446).
+  api:
+    <<: *node
+    command: ["api"]
+    depends_on: [config]
+    ports:
+      - "${WEB_PORT:-8443}:8443"
+      - "${ENROLL_PORT:-8446}:8446"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -ks -o /dev/null -w '%{http_code}' --cert-type P12 --cert /opt/tak/certs/files/$${ADMIN_CERT_NAME}.p12:$${ADMIN_CERT_PASS} https://localhost:8443/Marti/api/missions | grep -q 200"]
+      start_period: 120s
+      interval: 15s
+
+  # The plugin manager, for the plugins in plugins/. Optional: start it with
+  # docker compose --profile plugins up -d. It shares ignite-1's network,
+  # because it only looks for Ignite on 127.0.0.1 (see init/start-node.sh).
+  plugins:
+    <<: *node
+    command: ["plugins"]
+    profiles: [plugins]
+    network_mode: service:ignite-1
+    environment:
+      PLUGIN_MANAGER_MAX_HEAP: "256"
+    volumes:
+      - ../takserver/init:/init:ro
+      - ./init/start-node.sh:/cluster/start-node.sh:ro
+      - ../takserver/config/ldap:/ldap:ro
+      - tak-certs:/opt/tak/certs/files
+      - ./plugins:/plugins:ro
+    mem_limit: 640m
+    depends_on: [config]
+
+  # Spreads client connections over the messaging nodes. If a node stops,
+  # its clients reconnect and land on the other one.
+  load-balancer:
+    image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    volumes:
+      - ./config/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "${STREAMING_PORT:-8089}:8089"
+      - "${FEDERATION_PORT:-9001}:9001"   # federation, when FEDERATION=true
+    networks:
+      default:
+        aliases: [takserver]   # integrations/feeds connect to takserver:8089
+    mem_limit: 256m   # buffers for each connection; about 100 MB at 1,000 clients
+    restart: unless-stopped
+
+# The single server's network, so the directory, Keycloak and the feeds reach
+# the cluster the same way.
+networks:
+  default:
+    name: takserver_default
+    external: true
+
+# The single server's certificates and database.
+volumes:
+  tak-certs:
+    name: takserver_tak-certs
+    external: true
+  tak-db:
+    name: takserver_tak-db
+    external: true

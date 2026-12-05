@@ -1,0 +1,21 @@
+# The directory and Keycloak still run in Docker Compose on this computer.
+# These Services give them the names TAK Server's settings already use
+# (ldap://openldap/, http://keycloak:8080), and point them at the host.
+# host.minikube.internal is minikube's name for the computer it runs on.
+apiVersion: v1
+kind: Service
+metadata:
+  name: openldap
+  namespace: tak
+spec:
+  type: ExternalName
+  externalName: host.minikube.internal
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: tak
+spec:
+  type: ExternalName
+  externalName: host.minikube.internal
