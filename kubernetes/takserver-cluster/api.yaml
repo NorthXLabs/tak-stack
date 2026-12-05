@@ -1,0 +1,57 @@
+# The API node: web admin, the API, WebTAK and enrollment (8443, 8446).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: tak
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: api }
+  template:
+    metadata:
+      labels: { app: api }
+    spec:
+      serviceAccountName: takserver
+      containers:
+        - name: takserver
+          image: tak-stack/takserver:5.8-RELEASE-92
+          imagePullPolicy: Never
+          command: ["/bin/bash", "/init/start-node.sh", "api"]
+          envFrom:
+            - configMapRef: { name: takserver-settings }
+            - secretRef: { name: takserver-passwords }
+          env:
+            - { name: MAX_HEAP_PERCENT, value: "70" }
+          ports:
+            - containerPort: 8443
+            - containerPort: 8446
+          # Ready once the API answers over HTTPS with the admin certificate.
+          readinessProbe:
+            exec:
+              command: ["bash", "-c", "curl -ks -o /dev/null -w '%{http_code}' --cert-type P12 --cert /opt/tak/certs/files/${ADMIN_CERT_NAME}.p12:${ADMIN_CERT_PASS} https://localhost:8443/Marti/api/missions | grep -q 200"]
+            periodSeconds: 15
+            timeoutSeconds: 10
+          volumeMounts:
+            - { name: scripts, mountPath: /init }
+            - { name: certs, mountPath: /opt/tak/certs/files }
+          resources:
+            requests: { memory: 1Gi, cpu: 200m }
+            limits: { memory: 1Gi }
+      volumes:
+        - name: scripts
+          configMap: { name: takserver-scripts }
+        - name: certs
+          secret: { secretName: takserver-certs }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: takserver-web
+  namespace: tak
+spec:
+  type: NodePort
+  selector: { app: api }
+  ports:
+    - { name: web, port: 8443, nodePort: 30443 }
+    - { name: enroll, port: 8446, nodePort: 30446 }

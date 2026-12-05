@@ -1,0 +1,33 @@
+# Ignite servers and TAK Server nodes find the Ignite servers by asking the
+# Kubernetes API who is behind the takserver-ignite Service. Pods get no access
+# to the API unless given it: this ServiceAccount may read endpoints, in this
+# namespace only.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: takserver
+  namespace: tak
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: read-endpoints
+  namespace: tak
+rules:
+  - apiGroups: [""]
+    resources: [endpoints]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: takserver-read-endpoints
+  namespace: tak
+subjects:
+  - kind: ServiceAccount
+    name: takserver
+    namespace: tak
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: read-endpoints

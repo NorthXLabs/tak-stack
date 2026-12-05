@@ -1,0 +1,54 @@
+# Apache Ignite servers: the cluster's shared state. Two, so one can stop.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ignite
+  namespace: tak
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: ignite }
+  template:
+    metadata:
+      labels: { app: ignite }
+    spec:
+      serviceAccountName: takserver
+      containers:
+        - name: ignite
+          image: tak-stack/takserver-ignite:5.8-RELEASE-92
+          imagePullPolicy: Never
+          env:
+            # Ignite asks for at least 512 MB of heap. If the heap runs out
+            # anyway, exit, so Kubernetes restarts the pod straight away.
+            - { name: JVM_OPTS, value: "-Xms512m -Xmx512m -XX:+ExitOnOutOfMemoryError -Djava.net.preferIPv4Stack=true" }
+          ports:
+            - containerPort: 47500   # discovery
+            - containerPort: 47100   # communication
+          volumeMounts:
+            - { name: config, mountPath: /opt/ignite/config/takserver.xml, subPath: ignite-config.xml }
+          readinessProbe:
+            tcpSocket: { port: 47500 }
+            periodSeconds: 10
+          resources:
+            # 512 MB heap, a 512 MB data region, Ignite's system regions and
+            # Java's own overhead
+            requests: { memory: 1536Mi, cpu: 200m }
+            limits: { memory: 1536Mi }
+      volumes:
+        - name: config
+          configMap: { name: ignite-config }
+---
+# A headless Service: no load balancing, just the list of Ignite pods. Ignite
+# servers and TAK Server nodes read that list from the Kubernetes API to find
+# each other (see access.yaml). TAK Server looks for this name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: takserver-ignite
+  namespace: tak
+spec:
+  clusterIP: None
+  selector: { app: ignite }
+  ports:
+    - { name: discovery, port: 47500 }
+    - { name: communication, port: 47100 }

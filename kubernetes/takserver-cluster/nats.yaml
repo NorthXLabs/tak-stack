@@ -1,0 +1,32 @@
+# NATS passes each message from one messaging node to the others.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nats
+  namespace: tak
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: nats }
+  template:
+    metadata:
+      labels: { app: nats }
+    spec:
+      containers:
+        - name: nats
+          image: nats:2.15.2@sha256:b6c40dcfe5ae9174dcafa9c43f800afb93b8b0ffcde02ac00efc6b66031d9a50
+          ports:
+            - containerPort: 4222
+          resources:
+            requests: { memory: 128Mi, cpu: 50m }
+            limits: { memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nats
+  namespace: tak
+spec:
+  selector: { app: nats }
+  ports:
+    - port: 4222

@@ -69,7 +69,7 @@ An LDAP group can't be empty, so a group's last member can't be removed.
 
 ## Not for production as it is
 
-TAK Server and Keycloak reach the directory over plain LDAP on the Docker network, and anyone on that network can read it without signing in, as Debian's default allows. A production directory needs LDAPS and access rules. That isn't tested here.
+TAK Server and Keycloak reach the directory over plain LDAP on the Docker network, and anyone on that network can read it without signing in, as Debian's default allows. Port 389 is also published on this computer only (127.0.0.1), for a Kubernetes cluster running here, such as [`kubernetes/takserver-cluster`](../../kubernetes/takserver-cluster); other computers can't reach it. A production directory needs LDAPS and access rules. That isn't tested here.
 
 ## Useful commands
 

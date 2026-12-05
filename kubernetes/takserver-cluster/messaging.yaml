@@ -1,0 +1,57 @@
+# Messaging nodes hold client connections on 8089 and route their messages.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: messaging
+  namespace: tak
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: messaging }
+  template:
+    metadata:
+      labels: { app: messaging }
+    spec:
+      serviceAccountName: takserver
+      containers:
+        - name: takserver
+          image: tak-stack/takserver:5.8-RELEASE-92
+          imagePullPolicy: Never
+          command: ["/bin/bash", "/init/start-node.sh", "messaging"]
+          envFrom:
+            - configMapRef: { name: takserver-settings }
+            - secretRef: { name: takserver-passwords }
+          env:
+            # The rest is for each connection's TLS buffers.
+            - { name: MAX_HEAP_PERCENT, value: "60" }
+          ports:
+            - containerPort: 8089
+          # Send clients to this pod only once it accepts connections.
+          readinessProbe:
+            tcpSocket: { port: 8089 }
+            periodSeconds: 10
+          volumeMounts:
+            - { name: scripts, mountPath: /init }
+            - { name: certs, mountPath: /opt/tak/certs/files }
+          resources:
+            requests: { memory: 1536Mi, cpu: 500m }
+            limits: { memory: 1536Mi }
+      volumes:
+        - name: scripts
+          configMap: { name: takserver-scripts }
+        - name: certs
+          secret: { secretName: takserver-certs }
+---
+# Spreads client connections over the messaging pods that are ready. A
+# NodePort opens the same port on every node of the cluster; minikube maps it
+# to 8089 on this computer (see README.md). The name is what the feeds use.
+apiVersion: v1
+kind: Service
+metadata:
+  name: takserver
+  namespace: tak
+spec:
+  type: NodePort
+  selector: { app: messaging }
+  ports:
+    - { name: streaming, port: 8089, nodePort: 30089 }

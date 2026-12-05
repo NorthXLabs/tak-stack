@@ -47,6 +47,16 @@ In `.env`. Run `docker compose up -d` after changing them.
 | `AIS_LAT`, `AIS_LON`, `AIS_RADIUS_KM` | Empty | Limit vessels to a circle. Empty means every vessel Digitraffic reports |
 | `FIELD_LAT`, `FIELD_LON` | East of Calgary | The south-west corner of the tractor's field |
 
+## Sending to a TAK Server outside Docker Compose
+
+The feeds connect to `takserver` on TAK Server's Docker network. To send them to a TAK Server that publishes port 8089 on this computer instead, such as the Kubernetes cluster in [`kubernetes/takserver-cluster`](../../kubernetes/takserver-cluster), add `compose.host.yaml`. It points the name `takserver` at this computer, so the server's certificate still matches:
+
+```sh
+docker compose -f compose.yaml -f compose.host.yaml up -d
+```
+
+Plain `docker compose up -d` switches them back.
+
 ## How each feed behaves
 
 | Feed | Polls or listens | UID | Stale after |
@@ -73,5 +83,6 @@ The broker listens on port 1883, on this computer only, with no passwords. Befor
 | `takfeed.py` | Shared code: builds CoT events, and keeps a TLS connection to TAK Server |
 | `adsb.py`, `ais.py`, `mqtt_tracker.py` | One adapter per feed |
 | `tractor_sim.py` | The pretend tractor |
+| `compose.host.yaml` | Sends the feeds to a TAK Server on this computer's port 8089 |
 
 The adapters use only the Python standard library, apart from `paho-mqtt` for MQTT.
